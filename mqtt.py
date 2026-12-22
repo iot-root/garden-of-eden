@@ -896,7 +896,7 @@ def on_message(client, userdata, msg):
         elif topic_suffix == "water/level/get":
             distance = safe_distance_measure()
             if distance is not None:
-                client.publish(BASE_TOPIC + "/water/level", f"{distance:.2f}")
+                client.publish(BASE_TOPIC + "/water/level", f"{distance:.2f}", retain=True)
 
         elif topic_suffix == "water/low/cm/set":
             try:
@@ -910,15 +910,15 @@ def on_message(client, userdata, msg):
         # === Sensor Data on Request ===
         elif topic_suffix == "pcb/temperature/get":
             pcb_temp = get_pcb_temperature()
-            client.publish(BASE_TOPIC + "/pcb/temperature", f"{pcb_temp:.2f}")
+            client.publish(BASE_TOPIC + "/pcb/temperature", f"{pcb_temp:.2f}", retain=True)
 
         elif topic_suffix == "temperature/get":
             temperature = temperature_sensor.read()
-            client.publish(BASE_TOPIC + "/temperature", f"{temperature:.2f}")
+            client.publish(BASE_TOPIC + "/temperature", f"{temperature:.2f}", retain=True)
 
         elif topic_suffix == "humidity/get":
             humidity = humidity_sensor.read()
-            client.publish(BASE_TOPIC + "/humidity", f"{humidity:.2f}")
+            client.publish(BASE_TOPIC + "/humidity", f"{humidity:.2f}", retain=True)
 
         # === Grow cycle (HA control) ===
         elif topic_suffix == "grow/stage/set":
@@ -970,7 +970,7 @@ def publish_pcb_temperature(client):
         try:
             pcb_temp = get_pcb_temperature()
             logger.info(f"Publishing PCB Temperature: {pcb_temp:.2f}°C")
-            client.publish(BASE_TOPIC + "/pcb/temperature", f"{pcb_temp:.2f}")
+            client.publish(BASE_TOPIC + "/pcb/temperature", f"{pcb_temp:.2f}", retain=True)
         except Exception as e:
             logger.error(f"Failed to read or publish PCB temperature: {e}")
         sleep(30 * 60)  # Publish frequency, every x seconds
@@ -981,7 +981,7 @@ def publish_temperature(client):
         try:
             temperature = temperature_sensor.read()
             logger.info(f"Publishing Temperature: {temperature:.2f}°C")
-            client.publish(BASE_TOPIC + "/temperature", f"{temperature:.2f}")
+            client.publish(BASE_TOPIC + "/temperature", f"{temperature:.2f}", retain=True)
         except Exception as e:
             logger.error(f"Failed to read or publish ambient temperature: {e}")
         sleep(30 * 60)  # Publish frequency, every x seconds
@@ -992,7 +992,7 @@ def publish_humidity(client):
         try:
             humidity = humidity_sensor.read()
             logger.info(f"Publishing Humidity: {humidity:.2f}%")
-            client.publish(BASE_TOPIC + "/humidity", f"{humidity:.2f}")
+            client.publish(BASE_TOPIC + "/humidity", f"{humidity:.2f}", retain=True)
         except Exception as e:
             logger.error(f"Failed to read or publish ambient humidity: {e}")
         sleep(30 * 60)  # Publish frequency, every x seconds
@@ -1008,7 +1008,7 @@ def publish_water_level(client):
             distance = measure_distance_median()
         if distance is not None:
             logger.info(f"Publishing Water Level: {distance:.2f}cm")
-            client.publish(BASE_TOPIC + "/water/level", f"{distance:.2f}")
+            client.publish(BASE_TOPIC + "/water/level", f"{distance:.2f}", retain=True)
         sleep(WATER_CHECK_SECONDS)
 
 
