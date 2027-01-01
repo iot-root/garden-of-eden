@@ -160,7 +160,9 @@ function install_pigpiod {
         sudo ldconfig
     ) >> "$LOG_FILE" 2>&1
     local build_status=$?
-    rm -rf "$tmpdir"
+    # `sudo make install` leaves some root-owned egg-info/build artifacts in
+    # here, which an unprivileged rm can't remove.
+    sudo rm -rf "$tmpdir"
 
     if [ $build_status -ne 0 ] || ! command -v pigpiod >/dev/null 2>&1; then
         log_error "Building pigpiod from source failed. Check $LOG_FILE. GPIO features (lights, pump, water) will not work until pigpiod is available."
