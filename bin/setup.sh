@@ -312,7 +312,13 @@ function add_sensor_type_to_env {
     log_info "Setting temp&humidity SENSOR_TYPE in .env"
     if ! grep -q "SENSOR_TYPE=" $INSTALL_DIR/.env; then
         local sensor_type="AM2320"
-        if i2cdetect -y 1 | grep -q "38"; then
+        # Must run i2cdetect via sudo (matches check_device() below): a
+        # plain, unprivileged user's PATH on Debian does not include
+        # /usr/sbin, so a bare `i2cdetect` call fails with "command not
+        # found", grep silently matches nothing against the empty output,
+        # and this always fell through to the wrong AM2320 default even on
+        # Gardyn 3.0+ units that actually have a DHT20 at 0x38.
+        if sudo i2cdetect -y 1 | grep -q "38"; then
             sensor_type="DHT20"
         fi
         log_info "Setting SENSOR_TYPE=$sensor_type in .env"
