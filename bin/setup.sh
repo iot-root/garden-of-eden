@@ -101,7 +101,20 @@ function install_packages {
     show_spinner
     wait $!
     log_info "Installing packages"
-    sudo apt install -y i2c-tools fswebcam ffmpeg pigpio python3 python3-pip python3-venv mosquitto mosquitto-clients openssh-server avahi-daemon >> "$LOG_FILE" 2>&1 &
+    # Note: pigpio is intentionally NOT listed here. Debian 13 (trixie) and the
+    # matching Raspberry Pi OS release dropped the monolithic `pigpio` package
+    # (https://github.com/joan2937/pigpio/issues/632) — apt has no installation
+    # candidate for it there, and bundling it in this one `apt install` makes
+    # the WHOLE command fail atomically, silently skipping every other package
+    # too (i2c-tools, fswebcam, ffmpeg, mosquitto, python3-pip, ...). pigpiod is
+    # installed separately by install_pigpiod(), which falls back to building
+    # it from source when the distro has no package for it.
+    # python3-dev is required to compile the GPIO/hardware wheels in
+    # requirements.txt (RPi.GPIO, smbus, spidev, sysv-ipc, rpi-ws281x) — without
+    # it, pip's build fails with "Python.h: No such file or directory" and
+    # setup_python_env() silently installs nothing at all, including the pure
+    # Python dependencies.
+    sudo apt install -y i2c-tools fswebcam ffmpeg python3 python3-dev python3-pip python3-venv python3-setuptools build-essential wget mosquitto mosquitto-clients openssh-server avahi-daemon >> "$LOG_FILE" 2>&1 &
     show_spinner
     wait $!
     if [ $? -ne 0 ]; then
@@ -110,6 +123,74 @@ function install_packages {
     else
         log_pass "Packages installed successfully. see $LOG_FILE"
     fi
+
+    install_pigpiod
+}
+
+# pigpiod provides the GPIO daemon mqtt.py talks to over localhost:8888.
+# Raspberry Pi OS / Debian dropped the `pigpio` apt package starting with
+# trixie (it's unmaintained upstream and was pulled rather than ported —
+# see https://github.com/joan2937/pigpio/issues/632). Try apt first in case
+# a given system still has it, then fall back to building from source, which
+# still works fine on Pi Zero 2 / 3 / 4 class boards (just not the Pi 5's RP1
+# I/O chip).
+function install_pigpiod {
+    if command -v pigpiod >/dev/null 2>&1; then
+        log_pass "pigpiod already present ($(command -v pigpiod))."
+        return 0
+    fi
+
+    log_info "Trying apt for pigpio (present on some older/non-trixie images)"
+    if sudo apt install -y pigpio >> "$LOG_FILE" 2>&1; then
+        log_pass "Installed pigpio from apt."
+        return 0
+    fi
+
+    log_info "No apt candidate for pigpio; building pigpiod from source"
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    (
+        set -e
+        cd "$tmpdir"
+        wget -q https://github.com/joan2937/pigpio/archive/refs/tags/v79.tar.gz -O pigpio.tar.gz
+        tar xzf pigpio.tar.gz
+        cd pigpio-79
+        make
+        sudo make install
+        sudo ldconfig
+    ) >> "$LOG_FILE" 2>&1
+    local build_status=$?
+    # `sudo make install` leaves some root-owned egg-info/build artifacts in
+    # here, which an unprivileged rm can't remove.
+    sudo rm -rf "$tmpdir"
+
+    if [ $build_status -ne 0 ] || ! command -v pigpiod >/dev/null 2>&1; then
+        log_error "Building pigpiod from source failed. Check $LOG_FILE. GPIO features (lights, pump, water) will not work until pigpiod is available."
+        return 1
+    fi
+
+    # `make install` on trixie no longer ships a systemd unit (the packaged
+    # pigpio used to provide one). Install a minimal equivalent so
+    # mqtt.service's `Requires=pigpiod.service` can pull it in.
+    if [ ! -f /etc/systemd/system/pigpiod.service ]; then
+        sudo tee /etc/systemd/system/pigpiod.service > /dev/null <<'EOF'
+[Unit]
+Description=Daemon required to control GPIO pins via pigpio
+After=network.target
+
+[Service]
+Type=forking
+ExecStart=/usr/local/bin/pigpiod -l -t 0
+ExecStop=/bin/systemctl kill pigpiod
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+        sudo systemctl daemon-reload
+    fi
+
+    log_pass "Built and installed pigpiod from source (v79)."
 }
 
 # Python environment setup
@@ -231,7 +312,13 @@ function add_sensor_type_to_env {
     log_info "Setting temp&humidity SENSOR_TYPE in .env"
     if ! grep -q "SENSOR_TYPE=" $INSTALL_DIR/.env; then
         local sensor_type="AM2320"
-        if i2cdetect -y 1 | grep -q "38"; then
+        # Must run i2cdetect via sudo (matches check_device() below): a
+        # plain, unprivileged user's PATH on Debian does not include
+        # /usr/sbin, so a bare `i2cdetect` call fails with "command not
+        # found", grep silently matches nothing against the empty output,
+        # and this always fell through to the wrong AM2320 default even on
+        # Gardyn 3.0+ units that actually have a DHT20 at 0x38.
+        if sudo i2cdetect -y 1 | grep -q "38"; then
             sensor_type="DHT20"
         fi
         log_info "Setting SENSOR_TYPE=$sensor_type in .env"
@@ -496,8 +583,10 @@ function print_plan {
     cat >&2 <<PLAN
 
 === Garden of Eden setup — planned system changes (sudo) ===
-  1. apt install: i2c-tools fswebcam ffmpeg pigpio python3(-pip,-venv)
-     mosquitto(-clients) openssh-server avahi-daemon
+  1. apt install: i2c-tools fswebcam ffmpeg python3(-dev,-pip,-venv,-setuptools)
+     build-essential wget mosquitto(-clients) openssh-server avahi-daemon
+  1b. Install pigpiod (apt if available, else built from source — not
+      packaged for Debian trixie; see install_pigpiod())
   2. Create Python venv in $INSTALL_DIR/venv and pip install requirements
   3. Enable I2C: edit $cfg, /etc/modules, and raspi-config   [backups: *.garden.bak]
   4. Add user '$(whoami)' to groups: i2c, gpio, dialout
