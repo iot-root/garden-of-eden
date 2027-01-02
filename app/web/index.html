@@ -503,21 +503,39 @@
       } catch { $("meta").textContent = "offline"; conn(false); }
     }
 
+    // img/video tags can't send custom headers, so when GARDEN_API_KEY is
+    // set (non-localhost access) a plain `img.src = "/camera/..."` always
+    // gets a 401 even though the key is saved — fetch with the header and
+    // hand the element a blob: URL instead.
+    const camUrls = {};
+    async function loadImgAuthed(el, path) {
+      try {
+        const r = await fetchT(path + "?t=" + Date.now(), { headers: headers() });
+        if (!r.ok) throw new Error(r.status);
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const old = camUrls[el.id];
+        el.src = url;
+        camUrls[el.id] = url;
+        if (typeof el.load === "function") el.load();
+        if (old) URL.revokeObjectURL(old);
+      } catch (e) { /* leave the existing frame showing rather than blank it */ }
+    }
     function loadCams() {
-      $("cam-upper").src = "/camera/upper?t=" + Date.now();
-      $("cam-lower").src = "/camera/lower?t=" + Date.now();
+      loadImgAuthed($("cam-upper"), "/camera/upper");
+      loadImgAuthed($("cam-lower"), "/camera/lower");
     }
     function toggleCamAuto() {
       if ($("cam-auto").checked) { loadCams(); camTimer = setInterval(loadCams, camInterval); }
       else { clearInterval(camTimer); camTimer = null; }
     }
     function loadTimelapses() {
-      ["upper", "lower"].forEach(c => { $("tl-" + c).src = "/camera/timelapse/" + c + "?t=" + Date.now(); });
+      ["upper", "lower"].forEach(c => loadImgAuthed($("tl-" + c), "/camera/timelapse/" + c));
     }
     async function makeTimelapse(cam) {
       toast("Building " + cam + " timelapse… (can take a minute)");
       const r = await post("/camera/timelapse/" + cam);
-      if (r && !r.error) { const v = $("tl-" + cam); v.src = "/camera/timelapse/" + cam + "?t=" + Date.now(); v.load(); }
+      if (r && !r.error) loadImgAuthed($("tl-" + cam), "/camera/timelapse/" + cam);
     }
 
     async function syncToggles() {

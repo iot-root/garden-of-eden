@@ -26,17 +26,23 @@ def fetch_ina219_data():
     data = {}
     if is_ina219_present(INA219_ADDRESS):  # Check if the INA219 is present
         try:
-            ina = INA219(SHUNT_OHMS, address=INA219_ADDRESS)
+            # busnum=1 is passed explicitly: the underlying Adafruit_GPIO
+            # library tries to auto-detect the Pi's I2C bus by parsing the
+            # "Hardware" line of /proc/cpuinfo, but 64-bit Raspberry Pi OS /
+            # Debian kernels no longer expose that line, so auto-detect
+            # raises "Could not determine default I2C bus for platform."
+            # even though the INA219 is present and reachable on bus 1.
+            ina = INA219(SHUNT_OHMS, address=INA219_ADDRESS, busnum=1)
             ina.configure()
             time.sleep(1)
             data = {
-                "BusVoltage": ina.voltage(),
+                "BusVoltage": round(ina.voltage(), 2),
                 "BusCurrent": None,
                 "Power": None,
-                "ShuntVoltage": ina.shunt_voltage(),
+                "ShuntVoltage": round(ina.shunt_voltage(), 2),
             }
-            data["BusCurrent"] = ina.current()
-            data["Power"] = ina.power()
+            data["BusCurrent"] = round(ina.current(), 2)
+            data["Power"] = round(ina.power(), 2)
         except DeviceRangeError as e:
             data["error"] = str(e)
     else:
